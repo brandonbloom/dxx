@@ -22,16 +22,10 @@ dxx --reload --package github:owner/repository@main cli -- serve
 dxx --package git+ssh://git@example.com/group/tool.git?ref=main cli -- --help
 ```
 
-Without `--package`, `dxx` uses the default export from the source root's
-`deno.json` or `deno.jsonc`.
-
-```json
-{
-  "exports": "./cli.ts"
-}
-```
-
-`dxx --package github:owner/repository cli` selects the `"./cli"` export.
+Source-backed invocation follows [`deno x`'s command grammar](https://docs.deno.com/runtime/reference/cli/x/).
+The difference is source resolution: `dxx` accepts `github:` and Git module
+specifiers, caches their resolved checkouts, and maps a named command to a
+`deno.json` export (for example, `cli` to `"./cli"`).
 
 GitHub retrieval reads `GITHUB_TOKEN`, `GH_TOKEN`, or the authenticated GitHub
 CLI credential. It tries distinct credentials in that order after an HTTP 401.
