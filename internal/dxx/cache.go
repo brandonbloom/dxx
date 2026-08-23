@@ -110,7 +110,7 @@ func (c *cache) withLock(canonical, revision string, fn func() error) error {
 	return fn()
 }
 
-func (c *cache) install(canonical string, resolution Resolution, replace bool, populate func(string) error) (string, bool, error) {
+func (c *cache) install(canonical string, resolution Resolution, replace bool, confirm func() error, populate func(string) error) (string, bool, error) {
 	if !replace && c.complete(canonical, resolution.ResolvedRevision) {
 		return c.sourceRoot(canonical, resolution.ResolvedRevision), false, nil
 	}
@@ -119,6 +119,11 @@ func (c *cache) install(canonical string, resolution Resolution, replace bool, p
 		exists := c.complete(canonical, resolution.ResolvedRevision)
 		if exists && !replace {
 			return nil
+		}
+		if !exists && confirm != nil {
+			if err := confirm(); err != nil {
+				return err
+			}
 		}
 		temporary, err := os.MkdirTemp(filepath.Join(c.root, "tmp"), "entry-")
 		if err != nil {

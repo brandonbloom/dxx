@@ -65,8 +65,8 @@ Source-backed execution supports `nodeModulesDir: "none"`. Repositories with a
 `package.json` must set that value explicitly. Permissions are passed through
 to Deno: a tool granted `--allow-write` can modify its cached checkout.
 
-On the first run of a newly cached source target, dxx asks for confirmation.
-Pass `--yes` or `-y` to skip it. Non-interactive invocations proceed without a
+Before acquiring an uncached source target, dxx asks for confirmation. Pass
+`--yes` or `-y` to skip it. Non-interactive invocations proceed without a
 prompt, as `deno x` does.
 
 ## Build and platform support

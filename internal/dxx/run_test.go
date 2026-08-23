@@ -74,7 +74,7 @@ func TestParseCommandDelegatesNonSourceTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !command.delegate || len(command.raw) != 3 {
+	if !command.delegate || len(command.delegateArguments) != 3 {
 		t.Fatalf("command = %#v", command)
 	}
 }
@@ -89,8 +89,31 @@ func TestDenoOptionWidth(t *testing.T) {
 		t.Fatalf("denoOptionWidth = %d, %v", width, err)
 	}
 	width, err = denoOptionWidth([]string{"--allow-net", "example.com", "github:acme/tool"}, 0)
-	if err != nil || width != 2 {
+	if err != nil || width != 1 {
 		t.Fatalf("denoOptionWidth = %d, %v", width, err)
+	}
+}
+
+func TestParseCommandStripsCacheDirectoryForDelegation(t *testing.T) {
+	command, err := parseCommand([]string{"--cache-dir", "/cache", "npm:cowsay", "hello"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !command.delegate || len(command.delegateArguments) != 2 || command.delegateArguments[0] != "npm:cowsay" {
+		t.Fatalf("command = %#v", command)
+	}
+}
+
+func TestParseCommandDoesNotStealSourceTarget(t *testing.T) {
+	command, err := parseCommand([]string{"--frozen", "github:acme/one", "github:acme/two"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command.specifier != "github:acme/one" || len(command.arguments) != 1 || command.arguments[0] != "github:acme/two" {
+		t.Fatalf("command = %#v", command)
+	}
+	if err := validateSourceDenoOptions(command.denoOptions); err == nil {
+		t.Fatal("validateSourceDenoOptions accepted --frozen")
 	}
 }
 

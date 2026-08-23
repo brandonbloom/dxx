@@ -23,7 +23,10 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 		return err
 	}
 	if parsed.delegate {
-		return runDeno(ctx, append([]string{"x"}, parsed.raw...), "", environment)
+		if parsed.showHelp {
+			printDXXHelp(stderr)
+		}
+		return runDeno(ctx, append([]string{"x"}, parsed.delegateArguments...), "", environment)
 	}
 	if parsed.clean {
 		if parsed.reload {
@@ -35,20 +38,15 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 	if err != nil {
 		return err
 	}
-	root, fresh, err := sourceRoot(ctx, target, parsed, environment)
-	if err != nil {
+	if err := validateSourceDenoOptions(parsed.denoOptions); err != nil {
 		return err
 	}
-	if fresh && !parsed.yes {
-		if err := confirmSource(target); err != nil {
-			return err
-		}
+	root, err := sourceRoot(ctx, target, parsed, environment)
+	if err != nil {
+		return err
 	}
 	entry, configPath, err := selectEntrypoint(root, parsed.binary)
 	if err != nil {
-		return err
-	}
-	if err := validateSourceDenoOptions(parsed.denoOptions); err != nil {
 		return err
 	}
 	configArguments := make([]string, 0, 3)
@@ -64,21 +62,22 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 }
 
 type command struct {
-	raw         []string
-	specifier   string
-	binary      string
-	denoOptions []string
-	arguments   []string
-	reload      bool
-	yes         bool
-	clean       bool
-	dryRun      bool
-	cacheDir    string
-	delegate    bool
+	specifier         string
+	binary            string
+	denoOptions       []string
+	arguments         []string
+	delegateArguments []string
+	reload            bool
+	yes               bool
+	clean             bool
+	dryRun            bool
+	cacheDir          string
+	delegate          bool
+	showHelp          bool
 }
 
 func parseCommand(arguments, environment []string) (command, error) {
-	result := command{raw: append([]string(nil), arguments...), cacheDir: environmentValue(environment, "DXX_CACHE_DIR")}
+	result := command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR")}
 	index := 0
 	for index < len(arguments) {
 		argument := arguments[index]
@@ -106,17 +105,21 @@ func parseCommand(arguments, environment []string) (command, error) {
 			index += 2
 		case "--yes", "-y":
 			result.yes = true
+			result.delegateArguments = append(result.delegateArguments, argument)
 			index++
 		case "--reload", "-r":
 			result.reload = true
-			width := optionalDenoOptionWidth(arguments, index)
-			result.denoOptions = append(result.denoOptions, arguments[index:index+width]...)
-			index += width
+			result.denoOptions = append(result.denoOptions, argument)
+			result.delegateArguments = append(result.delegateArguments, argument)
+			index++
 		case "--help", "-h", "--":
+			result.showHelp = argument != "--"
+			result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
 			result.delegate = true
 			return result, nil
 		case "--package", "-p":
 			if index+1 == len(arguments) || !isSourceSpecifier(arguments[index+1]) {
+				result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
 				result.delegate = true
 				return result, nil
 			}
@@ -137,6 +140,7 @@ func parseCommand(arguments, environment []string) (command, error) {
 			} else if strings.HasPrefix(argument, "--package=") {
 				result.specifier = strings.TrimPrefix(argument, "--package=")
 				if !isSourceSpecifier(result.specifier) {
+					result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
 					result.delegate = true
 					return result, nil
 				}
@@ -148,6 +152,7 @@ func parseCommand(arguments, environment []string) (command, error) {
 			} else if strings.HasPrefix(argument, "--reload=") || strings.HasPrefix(argument, "-r=") {
 				result.reload = true
 				result.denoOptions = append(result.denoOptions, argument)
+				result.delegateArguments = append(result.delegateArguments, argument)
 				index++
 			} else if strings.HasPrefix(argument, "-") {
 				width, err := denoOptionWidth(arguments, index)
@@ -155,8 +160,10 @@ func parseCommand(arguments, environment []string) (command, error) {
 					return command{}, err
 				}
 				result.denoOptions = append(result.denoOptions, arguments[index:index+width]...)
+				result.delegateArguments = append(result.delegateArguments, arguments[index:index+width]...)
 				index += width
 			} else {
+				result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
 				result.delegate = true
 				return result, nil
 			}
@@ -166,6 +173,7 @@ func parseCommand(arguments, environment []string) (command, error) {
 		}
 	}
 	if result.specifier == "" {
+		result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
 		result.delegate = true
 		return result, nil
 	}
@@ -175,6 +183,10 @@ func parseCommand(arguments, environment []string) (command, error) {
 
 func isSourceSpecifier(specifier string) bool {
 	return strings.HasPrefix(specifier, "github:") || strings.HasPrefix(specifier, "git+https://") || strings.HasPrefix(specifier, "git+ssh://")
+}
+
+func printDXXHelp(output io.Writer) {
+	fmt.Fprintln(output, "dxx additions:\n  github:<owner>/<repository>[@<ref>] and git+https/git+ssh source targets\n  --cache-dir <path> and dxx clean [--dry-run]\n  -y, --yes to skip first-run confirmation for source targets")
 }
 
 func denoOptionWidth(arguments []string, index int) (int, error) {
@@ -189,20 +201,13 @@ func denoOptionWidth(arguments []string, index int) (int, error) {
 		}
 		return 2, nil
 	case "--allow-scripts", "--env-file", "--ignore-scripts", "--install-alias", "--v8-flags", "--check", "--frozen", "--lock", "--node-modules-dir", "--vendor", "--inspect", "--inspect-brk", "--inspect-wait", "-P", "--permission-set":
-		return optionalDenoOptionWidth(arguments, index), nil
+		return 1, nil
 	default:
 		if strings.HasPrefix(argument, "--allow-") || strings.HasPrefix(argument, "--deny-") || strings.HasPrefix(argument, "--ignore-") {
-			return optionalDenoOptionWidth(arguments, index), nil
+			return 1, nil
 		}
 		return 1, nil
 	}
-}
-
-func optionalDenoOptionWidth(arguments []string, index int) int {
-	if index+2 < len(arguments) && !strings.HasPrefix(arguments[index+1], "-") && isSourceSpecifier(arguments[index+2]) {
-		return 2
-	}
-	return 1
 }
 
 func validateSourceDenoOptions(options []string) error {
@@ -223,17 +228,28 @@ func validateSourceDenoOptions(options []string) error {
 	return nil
 }
 
-func sourceRoot(ctx context.Context, target Target, parsed command, environment []string) (string, bool, error) {
+func sourceRoot(ctx context.Context, target Target, parsed command, environment []string) (string, error) {
 	cache, err := newCache(parsed.cacheDir)
 	if err != nil {
-		return "", false, err
+		return "", err
+	}
+	confirmed := parsed.yes
+	confirm := func() error {
+		if confirmed {
+			return nil
+		}
+		if err := confirmSource(target); err != nil {
+			return err
+		}
+		confirmed = true
+		return nil
 	}
 	switch target.Kind {
 	case "github":
 		canonical := "github:" + strings.ToLower(target.Owner) + "/" + strings.ToLower(target.Repository)
 		if !parsed.reload {
 			if resolution, found := cache.lookup(canonical, target.Selector, "github"); found {
-				return cache.sourceRoot(canonical, resolution.ResolvedRevision), false, nil
+				return cache.sourceRoot(canonical, resolution.ResolvedRevision), nil
 			}
 		}
 		var lastErr error
@@ -246,9 +262,9 @@ func sourceRoot(ctx context.Context, target Target, parsed command, environment 
 				if errors.As(resolveErr, &status) && (status.status == 401 || status.status == 404) {
 					continue
 				}
-				return "", false, resolveErr
+				return "", resolveErr
 			}
-			root, created, installErr := cache.install(resolution.CanonicalSpecifier, resolution, parsed.reload, func(destination string) error {
+			root, _, installErr := cache.install(resolution.CanonicalSpecifier, resolution, parsed.reload, confirm, func(destination string) error {
 				archiveErr := client.populate(ctx, target, resolution.ResolvedRevision, destination)
 				var status *githubHTTPError
 				if token != "" && errors.As(archiveErr, &status) && (status.status == 401 || status.status == 404) {
@@ -257,34 +273,35 @@ func sourceRoot(ctx context.Context, target Target, parsed command, environment 
 				return archiveErr
 			})
 			if installErr == nil {
-				return root, created, nil
+				return root, nil
 			}
 			lastErr = installErr
 			var status *githubHTTPError
 			if !errors.As(installErr, &status) || (status.status != 401 && status.status != 404) {
-				return "", false, installErr
+				return "", installErr
 			}
 		}
-		return "", false, lastErr
+		return "", lastErr
 	case "git":
 		git, err := parseGitTarget(target.Specifier)
 		if err != nil {
-			return "", false, err
+			return "", err
 		}
 		if !parsed.reload {
 			if resolution, found := cache.lookup(git.canonical, git.ref, "git"); found {
-				return cache.sourceRoot(git.canonical, resolution.ResolvedRevision), false, nil
+				return cache.sourceRoot(git.canonical, resolution.ResolvedRevision), nil
 			}
 		}
 		resolution, err := resolveGit(ctx, git)
 		if err != nil {
-			return "", false, err
+			return "", err
 		}
-		return cache.install(resolution.CanonicalSpecifier, resolution, parsed.reload, func(destination string) error {
+		root, _, err := cache.install(resolution.CanonicalSpecifier, resolution, parsed.reload, confirm, func(destination string) error {
 			return populateGit(ctx, git, resolution.ResolvedRevision, destination)
 		})
+		return root, err
 	}
-	return "", false, fmt.Errorf("internal error: no source adapter for %q", target.Kind)
+	return "", fmt.Errorf("internal error: no source adapter for %q", target.Kind)
 }
 
 func (c *cache) lookup(canonical, requested, adapter string) (Resolution, bool) {
@@ -506,6 +523,24 @@ func resolveDeno() (string, error) {
 	deno, err := exec.LookPath("deno")
 	if err != nil {
 		return "", fmt.Errorf("find deno: %w", err)
+	}
+	// Resolve the real executable before running from an untrusted source root;
+	// invoking the shim there would make Mise load that root's mise.toml.
+	if strings.Contains(filepath.ToSlash(deno), "/mise/shims/") {
+		output, err := exec.Command("mise", "where", "deno").Output()
+		if err != nil {
+			return "", fmt.Errorf("resolve Deno outside the Mise shim: %w", err)
+		}
+		installDirectory := strings.TrimSpace(string(output))
+		if installDirectory == "" {
+			return "", errors.New("Mise did not resolve a Deno executable")
+		}
+		resolved := filepath.Join(installDirectory, "bin", "deno")
+		info, err := os.Stat(resolved)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			return "", fmt.Errorf("Mise resolved an invalid Deno executable %q", resolved)
+		}
+		return resolved, nil
 	}
 	return deno, nil
 }

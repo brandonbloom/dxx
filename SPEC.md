@@ -26,7 +26,8 @@ Options precede the module specifier. Everything after it is an argument to the
 executed program, including option-looking arguments and `--`; `dxx` does not
 give `--` separator semantics.
 
-Any target that is not source-backed is delegated to `deno x` unchanged. This
+Any target that is not source-backed is delegated to `deno x` unchanged, except
+for the dxx-specific `clean` command and `--cache-dir` option. This
 includes bare npm package names, `npm:`, `jsr:`, URLs, and Deno's diagnostics
 for local paths and unsupported schemes.
 
@@ -41,6 +42,11 @@ selects the source-cache directory; `DXX_CACHE_DIR` supplies its default.
 `--reload` (or `-r`, including its attached-value form) retains its Deno
 meaning and is forwarded to Deno. For a source-backed mutable ref it also
 re-resolves the ref and repopulates the resolved source cache entry.
+
+For a source-backed target, an optional-valued Deno option must use its
+attached-value form when a value is needed, such as `--allow-net=example.com`
+or `--reload=jsr:`. This keeps the following source module specifier
+unambiguous.
 
 `dxx clean` removes the complete source cache. It is dxx-specific because this
 cache is separate from Deno's dependency cache. `dxx clean --dry-run` reports
@@ -57,9 +63,10 @@ git+ssh://<user>@<host>/<path>.git?ref=<ref>
 ```
 
 An omitted ref uses the remote default branch. A full 40-character commit
-identifier is immutable. Other selectors are Git refs. Semantic-version ranges
-such as `^1` are unsupported and fail with a diagnostic rather than being
-interpreted as a branch name.
+identifier is immutable. Short commit identifiers are unsupported. Other
+selectors are Git refs. Semantic-version ranges such as `^1`, `~1`, and `1.x`
+are unsupported and fail with a diagnostic rather than being interpreted as a
+branch name.
 
 The GitHub adapter resolves refs through GitHub's commit endpoint. The generic
 Git adapter resolves with `git ls-remote` and rejects ambiguous results. Both
@@ -67,10 +74,10 @@ record the resolved full commit identifier before exposing source.
 
 ## Cache and refresh behavior
 
-The source cache is private, local, and inspectable. A complete entry records
-the source identity, requested ref, resolved commit, adapter, retrieval time,
-and layout version. Entries are populated in a temporary directory and
-installed only after successful validation.
+The source cache is private and local. A complete entry records the source
+identity, requested ref, resolved commit, adapter, retrieval time, and layout
+version. Entries are populated in a temporary directory and installed only
+after successful validation.
 
 A mutable selector is resolved once and remains pinned to that local commit
 until `--reload`. `--reload` may replace the commit-keyed cache entry, repairing
@@ -115,9 +122,10 @@ Deno permission flags are forwarded without widening them. `dxx` does not make
 the source cache read-only: a program granted `--allow-write` may modify its
 cached checkout.
 
-Before the first execution of a newly cached source target, dxx prompts for
-confirmation when standard input is interactive. It proceeds after `--yes` or
-when it cannot prompt, matching `deno x`'s non-interactive behavior.
+Before acquiring an uncached source target, dxx prompts for confirmation when
+standard input is interactive. A declined prompt does not fetch or cache
+source. It proceeds after `--yes` or when it cannot prompt, matching `deno x`'s
+non-interactive behavior.
 
 The executed Deno process's exit status is propagated unchanged.
 
