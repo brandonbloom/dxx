@@ -90,7 +90,23 @@ dependency cache separately.
 Concurrent population of one source identity and commit is protected by an
 OS-agnostic file lock. No invocation executes a partial checkout.
 
-## Source safety and credentials
+## Threat model
+
+After confirmation (or `--yes`), `dxx` treats a source target as approved for
+execution. It does not sandbox that source beyond Deno's permission model,
+constrain symlink targets, protect a writable source cache from a program with
+write permission, or defend against a compromised approved repository.
+
+Archive limits and malformed-path checks are robustness measures, not a
+security boundary around approved source. Ref resolution may contact the remote
+before confirmation; confirmation gates source download and cache creation.
+Acquisition runs with the privileges of the `dxx` process, independently of
+the Deno permissions requested for the executed program.
+
+Credentials are a separate boundary: `dxx` never persists, prints, or forwards
+them to the executed program.
+
+## Acquisition and credentials
 
 Acquisition enforces bounded archive and file sizes, rejects malformed archive
 paths and hard links, and preserves symlinks. It does not run repository hooks,

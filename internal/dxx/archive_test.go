@@ -53,6 +53,25 @@ func TestExtractGitHubArchivePreservesSymlink(t *testing.T) {
 	}
 }
 
+func TestExtractGitHubArchiveDoesNotWriteThroughSymlink(t *testing.T) {
+	destination := t.TempDir()
+	escapedDirectory := filepath.Join(filepath.Dir(destination), "escaped")
+	if err := os.Mkdir(escapedDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	archive := makeArchive(t, []tar.Header{
+		{Name: "repo-sha/", Typeflag: tar.TypeDir},
+		{Name: "repo-sha/escape", Typeflag: tar.TypeSymlink, Linkname: "../escaped"},
+		{Name: "repo-sha/escape/pwned.ts", Typeflag: tar.TypeReg, Size: 2},
+	}, [][]byte{nil, nil, []byte("ok")})
+	if err := extractGitHubArchive(bytes.NewReader(archive), destination); err == nil {
+		t.Fatal("extractGitHubArchive wrote through a symlink")
+	}
+	if _, err := os.Stat(filepath.Join(escapedDirectory, "pwned.ts")); !os.IsNotExist(err) {
+		t.Fatalf("escaped file error = %v", err)
+	}
+}
+
 func makeArchive(t *testing.T, headers []tar.Header, contents [][]byte) []byte {
 	t.Helper()
 	var buffer bytes.Buffer

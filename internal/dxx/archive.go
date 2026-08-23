@@ -77,6 +77,9 @@ func extractGitHubArchive(reader io.Reader, destination string) error {
 			return fmt.Errorf("source archive entry %q has unsupported type", header.Name)
 		}
 		output := filepath.Join(destination, filepath.FromSlash(remainder))
+		if err := ensureNoSymlinkPath(destination, filepath.FromSlash(remainder)); err != nil {
+			return err
+		}
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(output, 0o755); err != nil {
@@ -129,4 +132,22 @@ func archiveName(name string) (string, error) {
 		return "", fmt.Errorf("unsafe source archive entry %q", name)
 	}
 	return clean, nil
+}
+
+func ensureNoSymlinkPath(root, relativePath string) error {
+	current := root
+	for _, component := range strings.Split(relativePath, string(filepath.Separator)) {
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("inspect source archive path: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("source archive entry %q traverses a symlink", relativePath)
+		}
+	}
+	return nil
 }
