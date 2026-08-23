@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"sort"
-	"syscall"
 	"time"
+
+	"github.com/gofrs/flock"
 )
 
 const sourceLayoutVersion = 1
@@ -30,12 +31,10 @@ type cache struct {
 }
 
 func newCache(root string) (*cache, error) {
-	if root == "" {
-		userCache, err := os.UserCacheDir()
-		if err != nil {
-			return nil, fmt.Errorf("find user cache directory: %w", err)
-		}
-		root = filepath.Join(userCache, "dxx")
+	var err error
+	root, err = cacheDirectory(root)
+	if err != nil {
+		return nil, err
 	}
 	for _, directory := range []string{root, filepath.Join(root, "entries"), filepath.Join(root, "locks"), filepath.Join(root, "tmp")} {
 		if err := os.MkdirAll(directory, 0o700); err != nil {
@@ -43,6 +42,42 @@ func newCache(root string) (*cache, error) {
 		}
 	}
 	return &cache{root: root}, nil
+}
+
+func cacheDirectory(root string) (string, error) {
+	if root != "" {
+		return root, nil
+	}
+	userCache, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("find user cache directory: %w", err)
+	}
+	return filepath.Join(userCache, "dxx"), nil
+}
+
+func cleanCache(root string, dryRun bool, output io.Writer) error {
+	root, err := cacheDirectory(root)
+	if err != nil {
+		return err
+	}
+	if dryRun {
+		_, err := fmt.Fprintf(output, "would remove dxx source cache %s\n", root)
+		return err
+	}
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect source cache: %w", err)
+	}
+	if !info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("source cache %q is not a directory", root)
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return fmt.Errorf("remove source cache: %w", err)
+	}
+	return nil
 }
 
 func (c *cache) entryDir(canonical, revision string) string {
@@ -67,15 +102,11 @@ func (c *cache) complete(canonical, revision string) bool {
 
 func (c *cache) withLock(canonical, revision string, fn func() error) error {
 	lockPath := filepath.Join(c.root, "locks", hashString(canonical+"\x00"+revision)+".lock")
-	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return fmt.Errorf("open cache lock: %w", err)
-	}
-	defer file.Close()
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+	lock := flock.New(lockPath)
+	if err := lock.Lock(); err != nil {
 		return fmt.Errorf("lock cache entry: %w", err)
 	}
-	defer syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+	defer lock.Close()
 	return fn()
 }
 
@@ -135,10 +166,4 @@ func (c *cache) install(canonical string, resolution Resolution, populate func(s
 func hashString(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
-}
-
-func sortedEnv(environment []string) []string {
-	result := append([]string(nil), environment...)
-	sort.Strings(result)
-	return result
 }

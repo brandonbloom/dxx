@@ -19,6 +19,16 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
+func TestParseCleanCommand(t *testing.T) {
+	command, err := parseCommand([]string{"--cache-dir", "/cache", "clean", "--dry-run"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !command.clean || !command.dryRun || command.cacheDir != "/cache" {
+		t.Fatalf("command = %#v", command)
+	}
+}
+
 func TestDenoRunArguments(t *testing.T) {
 	got := denoRunArguments("/source/cli.ts", []string{"--allow-net", "--", "serve"}, []string{"--config", "/source/deno.json"})
 	want := []string{"run", "--config", "/source/deno.json", "--allow-net", "/source/cli.ts", "serve"}
@@ -72,5 +82,29 @@ func TestSplitArguments(t *testing.T) {
 	before, after := splitArguments([]string{"--allow-net", "--", "serve", "--port", "8080"})
 	if len(before) != 1 || before[0] != "--allow-net" || len(after) != 3 || after[0] != "serve" {
 		t.Fatalf("before = %#v, after = %#v", before, after)
+	}
+}
+
+func TestSourceDenoArguments(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "deno.json")
+	if err := os.WriteFile(configPath, []byte(`{"lock":{"path":"./tool.lock"},"nodeModulesDir":"none"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	arguments, err := sourceDenoArguments(root, configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(arguments) != 1 || arguments[0] != "--frozen" {
+		t.Fatalf("arguments = %#v", arguments)
+	}
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sourceDenoArguments(root, configPath); err == nil {
+		t.Fatal("sourceDenoArguments accepted implicit node_modules directory")
 	}
 }

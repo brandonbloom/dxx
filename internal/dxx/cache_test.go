@@ -1,6 +1,7 @@
 package dxx
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,5 +36,28 @@ func TestCacheInstall(t *testing.T) {
 	}
 	if !cache.complete(resolution.CanonicalSpecifier, resolution.ResolvedRevision) {
 		t.Fatal("cache entry is incomplete")
+	}
+}
+
+func TestCleanCache(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "entry"), []byte("source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := cleanCache(root, true, &output); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("dry run removed cache: %v", err)
+	}
+	if output.Len() == 0 {
+		t.Fatal("dry run produced no output")
+	}
+	if err := cleanCache(root, false, &output); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("cache remains after clean: %v", err)
 	}
 }

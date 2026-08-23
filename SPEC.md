@@ -69,6 +69,7 @@ The command shape is:
 
 ```text
 dxx [dxx options] <module-specifier> [--entry <path>] [deno run options] [--] [arguments...]
+dxx [--cache-dir <path>] clean [--dry-run]
 ```
 
 For example:
@@ -214,8 +215,9 @@ considered cache hits.
 
 The cache is a convenience and an audit aid, not a release registry. `--reload`
 re-resolves a mutable selector; it never changes an existing commit-keyed
-source root. Cache eviction is explicit and must never delete user source
-directories outside `DXX_CACHE_DIR`.
+source root. `dxx clean` removes the entire source cache and accepts `--dry-run`
+to report that action without performing it. It has no selective eviction
+options and must never delete user source directories outside `DXX_CACHE_DIR`.
 
 ## 9. Source safety
 

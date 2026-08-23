@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/brandonbloom/internal/dxx"
+	"github.com/brandonbloom/dxx/internal/dxx"
 )
 
 func main() {

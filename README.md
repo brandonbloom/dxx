@@ -39,6 +39,10 @@ SSH targets use the operating system's SSH agent and host-key configuration.
 platform user cache directory. `--reload` resolves a source-backed mutable ref
 again; immutable commit directories are never overwritten.
 
+`dxx clean` removes the entire `dxx` source cache. `dxx clean --dry-run`
+reports the cache directory without deleting it. There is no selective cache
+eviction; Deno's dependency cache remains managed by Deno.
+
 ## Delegate native Deno targets
 
 ```sh

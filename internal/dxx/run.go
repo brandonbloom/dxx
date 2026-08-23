@@ -1,6 +1,7 @@
 package dxx
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,12 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 	parsed, err := parseCommand(arguments, environment)
 	if err != nil {
 		return err
+	}
+	if parsed.clean {
+		if parsed.reload {
+			return fmt.Errorf("--reload does not apply to dxx clean")
+		}
+		return cleanCache(parsed.cacheDir, parsed.dryRun, stderr)
 	}
 	target, err := ParseTarget(parsed.specifier)
 	if err != nil {
@@ -48,11 +55,11 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 		if configPath != "" {
 			configArguments = append(configArguments, "--config", configPath)
 		}
-		if _, err := os.Stat(filepath.Join(root, "deno.lock")); err == nil {
-			configArguments = append(configArguments, "--frozen")
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("inspect Deno lockfile: %w", err)
+		lockArguments, err := sourceDenoArguments(root, configPath)
+		if err != nil {
+			return err
 		}
+		configArguments = append(configArguments, lockArguments...)
 		return runDeno(ctx, denoRunArguments(entry, parsed.forwarded, configArguments), root, withoutAcquisitionCredentials(environment))
 	default:
 		return fmt.Errorf("internal error: unsupported target kind %q", target.Kind)
@@ -63,6 +70,8 @@ type command struct {
 	specifier string
 	entry     string
 	reload    bool
+	clean     bool
+	dryRun    bool
 	cacheDir  string
 	forwarded []string
 }
@@ -95,6 +104,9 @@ func parseCommand(arguments, environment []string) (command, error) {
 			} else {
 				result.specifier = arguments[index]
 				index++
+				if result.specifier == "clean" {
+					result.clean = true
+				}
 				goto targetFound
 			}
 		}
@@ -104,6 +116,14 @@ func parseCommand(arguments, environment []string) (command, error) {
 targetFound:
 	for index < len(arguments) {
 		argument := arguments[index]
+		if result.clean {
+			if argument == "--dry-run" {
+				result.dryRun = true
+				index++
+				continue
+			}
+			return command{}, fmt.Errorf("dxx clean accepts only --dry-run")
+		}
 		if argument == "--" {
 			result.forwarded = append(result.forwarded, arguments[index:]...)
 			break
@@ -260,24 +280,69 @@ func selectEntrypoint(sourceRoot, requested string) (string, string, error) {
 	return fullPath, configPath, nil
 }
 
+type denoConfiguration struct {
+	DXX struct {
+		Entry string `json:"entry"`
+	} `json:"dxx"`
+	Lock           json.RawMessage `json:"lock"`
+	NodeModulesDir *string         `json:"nodeModulesDir"`
+}
+
 func configuredEntrypoint(configPath string) (string, error) {
-	encoded, err := os.ReadFile(configPath)
+	configuration, err := readDenoConfiguration(configPath)
 	if err != nil {
-		return "", fmt.Errorf("read Deno configuration: %w", err)
-	}
-	var configuration struct {
-		DXX struct {
-			Entry string `json:"entry"`
-		} `json:"dxx"`
-	}
-	standard, err := hujson.Standardize(encoded)
-	if err != nil {
-		return "", fmt.Errorf("parse Deno configuration: %w", err)
-	}
-	if err := json.Unmarshal(standard, &configuration); err != nil {
-		return "", fmt.Errorf("parse Deno configuration: %w", err)
+		return "", err
 	}
 	return configuration.DXX.Entry, nil
+}
+
+func readDenoConfiguration(configPath string) (denoConfiguration, error) {
+	encoded, err := os.ReadFile(configPath)
+	if err != nil {
+		return denoConfiguration{}, fmt.Errorf("read Deno configuration: %w", err)
+	}
+	var configuration denoConfiguration
+	standard, err := hujson.Standardize(encoded)
+	if err != nil {
+		return denoConfiguration{}, fmt.Errorf("parse Deno configuration: %w", err)
+	}
+	if err := json.Unmarshal(standard, &configuration); err != nil {
+		return denoConfiguration{}, fmt.Errorf("parse Deno configuration: %w", err)
+	}
+	return configuration, nil
+}
+
+func sourceDenoArguments(sourceRoot, configPath string) ([]string, error) {
+	var configuration denoConfiguration
+	var err error
+	if configPath != "" {
+		configuration, err = readDenoConfiguration(configPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if configuration.NodeModulesDir != nil && *configuration.NodeModulesDir != "none" {
+		return nil, fmt.Errorf("nodeModulesDir %q is unsupported for source-backed execution; use \"none\"", *configuration.NodeModulesDir)
+	}
+	if configuration.NodeModulesDir == nil {
+		if _, err := os.Stat(filepath.Join(sourceRoot, "package.json")); err == nil {
+			return nil, fmt.Errorf("a source root with package.json must set nodeModulesDir to \"none\" for source-backed execution")
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("inspect package.json: %w", err)
+		}
+	}
+	if lock := bytes.TrimSpace(configuration.Lock); len(lock) > 0 {
+		if bytes.Equal(lock, []byte("false")) {
+			return []string{"--no-lock"}, nil
+		}
+		return []string{"--frozen"}, nil
+	}
+	if _, err := os.Stat(filepath.Join(sourceRoot, "deno.lock")); err == nil {
+		return []string{"--frozen"}, nil
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("inspect Deno lockfile: %w", err)
+	}
+	return []string{"--no-lock"}, nil
 }
 
 func denoRunArguments(entry string, forwarded, config []string) []string {
