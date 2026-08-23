@@ -11,10 +11,11 @@ func TestParseTarget(t *testing.T) {
 		{"github:crudetc/crude-spec", "github", false},
 		{"github:crudetc/crude-spec@main", "github", false},
 		{"github:crudetc/crude-spec@", "", true},
+		{"github:crudetc/crude-spec@^1", "", true},
 		{"github:crudetc/../spec", "", true},
-		{"jsr:@std/http/file-server", "package", false},
-		{"https://example.com/tool.ts", "script", false},
-		{"./tool.ts", "script", false},
+		{"jsr:@std/http/file-server", "", true},
+		{"https://example.com/tool.ts", "", true},
+		{"./tool.ts", "", true},
 		{"node:fs", "", true},
 	}
 	for _, test := range tests {

@@ -110,12 +110,14 @@ func (c *cache) withLock(canonical, revision string, fn func() error) error {
 	return fn()
 }
 
-func (c *cache) install(canonical string, resolution Resolution, populate func(string) error) (string, error) {
-	if c.complete(canonical, resolution.ResolvedRevision) {
-		return c.sourceRoot(canonical, resolution.ResolvedRevision), nil
+func (c *cache) install(canonical string, resolution Resolution, replace bool, populate func(string) error) (string, bool, error) {
+	if !replace && c.complete(canonical, resolution.ResolvedRevision) {
+		return c.sourceRoot(canonical, resolution.ResolvedRevision), false, nil
 	}
+	created := false
 	err := c.withLock(canonical, resolution.ResolvedRevision, func() error {
-		if c.complete(canonical, resolution.ResolvedRevision) {
+		exists := c.complete(canonical, resolution.ResolvedRevision)
+		if exists && !replace {
 			return nil
 		}
 		temporary, err := os.MkdirTemp(filepath.Join(c.root, "tmp"), "entry-")
@@ -146,21 +148,41 @@ func (c *cache) install(canonical string, resolution Resolution, populate func(s
 		if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
 			return fmt.Errorf("create cache entry parent: %w", err)
 		}
-		if err := os.Rename(temporary, final); err != nil {
-			if c.complete(canonical, resolution.ResolvedRevision) {
-				return nil
+		if !exists {
+			created = true
+			if err := os.Rename(temporary, final); err != nil {
+				if c.complete(canonical, resolution.ResolvedRevision) {
+					return nil
+				}
+				return fmt.Errorf("install cache entry: %w", err)
 			}
-			return fmt.Errorf("install cache entry: %w", err)
+			return nil
+		}
+		backup := final + ".replaced"
+		if err := os.RemoveAll(backup); err != nil {
+			return fmt.Errorf("prepare cache replacement: %w", err)
+		}
+		if err := os.Rename(final, backup); err != nil {
+			return fmt.Errorf("prepare cache replacement: %w", err)
+		}
+		if err := os.Rename(temporary, final); err != nil {
+			if restoreErr := os.Rename(backup, final); restoreErr != nil {
+				return fmt.Errorf("install replacement cache entry: %w (restore failed: %v)", err, restoreErr)
+			}
+			return fmt.Errorf("install replacement cache entry: %w", err)
+		}
+		if err := os.RemoveAll(backup); err != nil {
+			return fmt.Errorf("remove replaced cache entry: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if !c.complete(canonical, resolution.ResolvedRevision) {
-		return "", errors.New("cache entry is incomplete after installation")
+		return "", false, errors.New("cache entry is incomplete after installation")
 	}
-	return c.sourceRoot(canonical, resolution.ResolvedRevision), nil
+	return c.sourceRoot(canonical, resolution.ResolvedRevision), created, nil
 }
 
 func hashString(value string) string {

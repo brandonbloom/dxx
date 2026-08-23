@@ -18,7 +18,7 @@ func TestCacheInstall(t *testing.T) {
 		ResolvedRevision:   "0123456789012345678901234567890123456789",
 		Adapter:            "github",
 	}
-	source, err := cache.install(resolution.CanonicalSpecifier, resolution, func(destination string) error {
+	source, created, err := cache.install(resolution.CanonicalSpecifier, resolution, false, func(destination string) error {
 		if err := os.MkdirAll(destination, 0o755); err != nil {
 			return err
 		}
@@ -31,11 +31,47 @@ func TestCacheInstall(t *testing.T) {
 	if source != want {
 		t.Fatalf("source = %q, want %q", source, want)
 	}
+	if !created {
+		t.Fatal("cache install did not report a new entry")
+	}
 	if _, err := os.Stat(filepath.Join(source, "cli.ts")); err != nil {
 		t.Fatal(err)
 	}
 	if !cache.complete(resolution.CanonicalSpecifier, resolution.ResolvedRevision) {
 		t.Fatal("cache entry is incomplete")
+	}
+}
+
+func TestCacheInstallReplacesEntry(t *testing.T) {
+	cache, err := newCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolution := Resolution{CanonicalSpecifier: "github:acme/tool", ResolvedRevision: "0123456789012345678901234567890123456789", Adapter: "github"}
+	populate := func(contents string) func(string) error {
+		return func(destination string) error {
+			if err := os.MkdirAll(destination, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(destination, "tool.ts"), []byte(contents), 0o644)
+		}
+	}
+	if _, _, err := cache.install(resolution.CanonicalSpecifier, resolution, false, populate("old")); err != nil {
+		t.Fatal(err)
+	}
+	source, created, err := cache.install(resolution.CanonicalSpecifier, resolution, true, populate("new"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created {
+		t.Fatal("replacement reported a new entry")
+	}
+	contents, err := os.ReadFile(filepath.Join(source, "tool.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "new" {
+		t.Fatalf("contents = %q", contents)
 	}
 }
 

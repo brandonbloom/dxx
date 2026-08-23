@@ -9,7 +9,7 @@ import (
 
 var commitPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 
-// Target identifies the source system that supplies an executable module.
+// Target identifies a source-backed executable module.
 type Target struct {
 	Kind       string
 	Specifier  string
@@ -18,7 +18,7 @@ type Target struct {
 	Selector   string
 }
 
-// ParseTarget classifies one dxx command target.
+// ParseTarget parses one source-backed dxx command target.
 func ParseTarget(specifier string) (Target, error) {
 	if strings.HasPrefix(specifier, "github:") {
 		return parseGitHubTarget(specifier)
@@ -26,16 +26,7 @@ func ParseTarget(specifier string) (Target, error) {
 	if strings.HasPrefix(specifier, "git+https://") || strings.HasPrefix(specifier, "git+ssh://") {
 		return Target{Kind: "git", Specifier: specifier}, nil
 	}
-	if strings.HasPrefix(specifier, "npm:") || strings.HasPrefix(specifier, "jsr:") {
-		return Target{Kind: "package", Specifier: specifier}, nil
-	}
-	if strings.HasPrefix(specifier, "blob:") || strings.HasPrefix(specifier, "node:") {
-		return Target{}, fmt.Errorf("%q is not an executable dxx module specifier", specifier)
-	}
-	if strings.HasPrefix(specifier, "file:") || strings.HasPrefix(specifier, "http:") || strings.HasPrefix(specifier, "https:") || strings.HasPrefix(specifier, "data:") || isLocalPath(specifier) {
-		return Target{Kind: "script", Specifier: specifier}, nil
-	}
-	return Target{}, fmt.Errorf("unsupported module specifier %q", specifier)
+	return Target{}, fmt.Errorf("unsupported source-backed module specifier %q", specifier)
 }
 
 func parseGitHubTarget(specifier string) (Target, error) {
@@ -47,6 +38,9 @@ func parseGitHubTarget(specifier string) (Target, error) {
 	}
 	if hasSelector && selector == "" {
 		return Target{}, fmt.Errorf("GitHub module specifier %q has an empty revision selector", specifier)
+	}
+	if strings.HasPrefix(selector, "^") {
+		return Target{}, fmt.Errorf("semantic-version selectors are unsupported; use a Git ref or full commit identifier")
 	}
 	return Target{
 		Kind:       "github",
@@ -67,10 +61,6 @@ func validGitHubName(value string) bool {
 		}
 	}
 	return true
-}
-
-func isLocalPath(specifier string) bool {
-	return strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../") || strings.HasPrefix(specifier, "/") || !strings.Contains(specifier, ":")
 }
 
 func validEntrypoint(entry string) (string, error) {

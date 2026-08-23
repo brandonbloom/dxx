@@ -1,61 +1,80 @@
 # dxx
 
-`dxx` runs Deno tools from native module specifiers and source-backed module
-specifiers. A source-backed target is resolved to an immutable commit, stored
-in a private local cache, and run with its checked-in Deno configuration.
+Run a Deno CLI directly from a Git repository, including a private repository,
+without publishing a package or installing a binary first.
 
-## Build
+```sh
+dxx github:crudetc/crude-spec --help
+```
+
+`dxx` resolves the repository to an immutable commit, caches its checkout, and
+runs the repository's own Deno configuration.
+
+## Use
+
+The command shape follows [`deno x`](https://docs.deno.com/runtime/reference/cli/x/).
+Deno options go before the target; everything after the target is passed to the
+tool verbatim, including `--`.
+
+Run a repository's default command:
+
+```sh
+dxx github:owner/repository --help
+dxx github:owner/repository@main serve
+```
+
+Select a named command from the repository's Deno exports:
+
+```sh
+dxx --package github:owner/repository cli --help
+dxx -p git+ssh://git@example.com/group/tool.git?ref=main cli serve
+```
+
+For command selection, a source-backed target differs from `deno x`: `cli`
+selects the `"./cli"` export from `deno.json` rather than an npm `bin` field.
+
+## Targets
+
+`dxx` adds these source-backed module specifiers:
+
+- `github:<owner>/<repository>[@<ref>]`
+- `git+https://<host>/<path>.git?ref=<ref>`
+- `git+ssh://<user>@<host>/<path>.git?ref=<ref>`
+
+It delegates native Deno targets unchanged: `npm:` and `jsr:` use `deno x`;
+all other Deno targets use `deno x` too. Source specifiers are command targets
+only—they do not become valid Deno import schemes.
+
+## Source-backed behavior
+
+Mutable refs resolve to a commit once and remain pinned locally. Pass
+`--reload` (or `-r`) to resolve the ref again, refresh Deno dependencies, and
+repair the resolved source checkout if necessary.
+
+GitHub retrieval uses `GITHUB_TOKEN`, `GH_TOKEN`, or the authenticated GitHub
+CLI credential. It removes environment-provided GitHub credentials before
+starting Deno. Generic SSH targets use the operating system's SSH agent and
+host-key configuration.
+
+`DXX_CACHE_DIR` selects the source-cache location. Otherwise, dxx uses the
+platform user cache directory. `dxx clean` removes the complete source cache;
+`dxx clean --dry-run` reports the directory. Deno's dependency cache remains
+managed by Deno.
+
+Source-backed execution supports `nodeModulesDir: "none"`. Repositories with a
+`package.json` must set that value explicitly. Permissions are passed through
+to Deno: a tool granted `--allow-write` can modify its cached checkout.
+
+On the first run of a newly cached source target, dxx asks for confirmation.
+Pass `--yes` or `-y` to skip it. Non-interactive invocations proceed without a
+prompt, as `deno x` does.
+
+## Build and platform support
 
 ```sh
 go build -o dxx .
 ```
 
-## Platform support
+macOS and Linux are supported. Windows is unsupported.
 
-`dxx` supports macOS and Linux. Windows is unsupported.
-
-## Run a source-backed tool
-
-```sh
-dxx github:owner/repository -- --help
-dxx --reload --package github:owner/repository@main cli -- serve
-dxx --package git+ssh://git@example.com/group/tool.git?ref=main cli -- --help
-```
-
-Source-backed invocation follows [`deno x`'s command grammar](https://docs.deno.com/runtime/reference/cli/x/).
-The difference is source resolution: `dxx` accepts `github:` and Git module
-specifiers, caches their resolved checkouts, and maps a named command to a
-`deno.json` export (for example, `cli` to `"./cli"`).
-
-GitHub retrieval reads `GITHUB_TOKEN`, `GH_TOKEN`, or the authenticated GitHub
-CLI credential. It tries distinct credentials in that order after an HTTP 401.
-Credentials are used only for GitHub API and archive requests; `dxx` removes
-environment-provided GitHub credentials from the Deno child process. Generic
-SSH targets use the operating system's SSH agent and host-key configuration.
-
-`DXX_CACHE_DIR` selects the source-cache location. Without it, `dxx` uses the
-platform user cache directory. `--reload` resolves a source-backed mutable ref
-again; immutable commit directories are never overwritten.
-
-`dxx clean` removes the entire `dxx` source cache. `dxx clean --dry-run`
-reports the cache directory without deleting it. There is no selective cache
-eviction; Deno's dependency cache remains managed by Deno.
-
-`dxx` does not make cached source read-only or copy it before execution. A tool
-given Deno's `--allow-write` permission can modify its cached source root.
-
-Source-backed execution accepts only `nodeModulesDir: "none"`; repositories
-with a `package.json` must set it explicitly. This policy has configuration
-test coverage but no end-to-end node-module smoke test.
-
-## Delegate native Deno targets
-
-```sh
-dxx jsr:@std/http/file-server --allow-net -- --help
-dxx npm:create-vite -- --help
-dxx https://example.com/tool.ts --allow-net -- --help
-```
-
-`npm:` and `jsr:` delegate to `deno x`. Local paths, `file:`, `http:`,
-`https:`, and `data:` delegate to `deno run`. `github:` remains a command
-target only; it is not installed as a Deno import scheme.
+For the complete behavior and limits, read the [specification](SPEC.md).
