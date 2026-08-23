@@ -1,3 +1,5 @@
-module github.com/brandonbloom
+module github.com/brandonbloom/dxx
 
-go 1.25.4
+go 1.26
+
+require github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f

@@ -1,0 +1,76 @@
+package dxx
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestParseCommand(t *testing.T) {
+	command, err := parseCommand([]string{"--reload", "--cache-dir", "/cache", "github:acme/tool", "--entry", "cli.ts", "--allow-net", "--", "--help"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !command.reload || command.cacheDir != "/cache" || command.entry != "cli.ts" {
+		t.Fatalf("command = %#v", command)
+	}
+	if len(command.forwarded) != 3 || command.forwarded[2] != "--help" {
+		t.Fatalf("forwarded = %#v", command.forwarded)
+	}
+}
+
+func TestDenoRunArguments(t *testing.T) {
+	got := denoRunArguments("/source/cli.ts", []string{"--allow-net", "--", "serve"}, []string{"--config", "/source/deno.json"})
+	want := []string{"run", "--config", "/source/deno.json", "--allow-net", "/source/cli.ts", "serve"}
+	if len(got) != len(want) {
+		t.Fatalf("arguments = %#v", got)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("arguments = %#v, want %#v", got, want)
+		}
+	}
+}
+
+func TestDenoXArguments(t *testing.T) {
+	got := denoXArguments("jsr:@scope/tool", []string{"--allow-net", "--", "serve"})
+	want := []string{"x", "--allow-net", "jsr:@scope/tool", "serve"}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("arguments = %#v, want %#v", got, want)
+		}
+	}
+}
+
+func TestGitHubTokensPrefersEnvironmentAndRemovesDuplicates(t *testing.T) {
+	tokens := githubTokens([]string{"GITHUB_TOKEN=first", "GH_TOKEN=first"})
+	if len(tokens) == 0 || tokens[0] != "first" {
+		t.Fatalf("tokens = %#v", tokens)
+	}
+	for _, token := range tokens[1:] {
+		if token == "first" {
+			t.Fatalf("tokens contain duplicate environment value: %#v", tokens)
+		}
+	}
+}
+
+func TestConfiguredEntrypointAcceptsJSONC(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deno.jsonc")
+	if err := os.WriteFile(path, []byte("{\n  // tool entrypoint\n  \"dxx\": { \"entry\": \"./cli.ts\", },\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := configuredEntrypoint(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry != "./cli.ts" {
+		t.Fatalf("entry = %q", entry)
+	}
+}
+
+func TestSplitArguments(t *testing.T) {
+	before, after := splitArguments([]string{"--allow-net", "--", "serve", "--port", "8080"})
+	if len(before) != 1 || before[0] != "--allow-net" || len(after) != 3 || after[0] != "serve" {
+		t.Fatalf("before = %#v, after = %#v", before, after)
+	}
+}
