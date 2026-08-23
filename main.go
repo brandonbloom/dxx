@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	if err := dxx.Run(context.Background(), os.Args[1:], os.Environ(), os.Stderr); err != nil {
+	if err := dxx.Run(context.Background(), os.Args[1:], os.Environ(), os.Stdout); err != nil {
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
 			os.Exit(exitError.ExitCode())

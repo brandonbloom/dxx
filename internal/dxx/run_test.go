@@ -2,8 +2,10 @@ package dxx
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -218,5 +220,39 @@ func TestSourceDenoArguments(t *testing.T) {
 	}
 	if _, err := sourceDenoArguments(root, configPath); err == nil {
 		t.Fatal("sourceDenoArguments accepted implicit node_modules directory")
+	}
+}
+
+func TestParseCommandRequestsHelpForDelegation(t *testing.T) {
+	command, err := parseCommand([]string{"--help"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !command.delegate || !command.showHelp {
+		t.Fatalf("command = %#v", command)
+	}
+	command, err = parseCommand([]string{"github:acme/tool", "--help"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command.delegate || command.showHelp {
+		t.Fatalf("source target claimed help: %#v", command)
+	}
+}
+
+func TestWithSelectorHint(t *testing.T) {
+	base := errors.New("resolve failed")
+	for _, selector := range []string{"^1", "~1", ">=1.0", "1 || 2"} {
+		if annotated := withSelectorHint(selector, base); !strings.Contains(annotated.Error(), "semantic-version") {
+			t.Errorf("selector %q was not annotated: %v", selector, annotated)
+		}
+	}
+	for _, selector := range []string{"", "main", "nope", "1.x", "v18.x"} {
+		if annotated := withSelectorHint(selector, base); annotated != base {
+			t.Errorf("selector %q was annotated: %v", selector, annotated)
+		}
+	}
+	if withSelectorHint("^1", nil) != nil {
+		t.Error("nil error was annotated")
 	}
 }

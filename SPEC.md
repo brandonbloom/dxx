@@ -50,6 +50,10 @@ attached-value form, such as `--allow-net=example.com` or
 `--location=https://example.com`. This keeps the source module specifier
 unambiguous without reproducing Deno's option parser.
 
+`--help` (or `-h`) prints dxx's own options and source-target forms on standard
+output, then delegates to `deno x --help`. After a source target, `--help` is an
+argument to the executed program.
+
 `dxx clean` removes the complete source cache. It is dxx-specific because this
 cache is separate from Deno's dependency cache. `dxx clean --dry-run` reports
 the target without removing it.

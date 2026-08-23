@@ -75,6 +75,9 @@ Before acquiring an uncached source target, dxx asks for confirmation. Pass
 `--yes` or `-y` to skip it. Non-interactive invocations proceed without a
 prompt, as `deno x` does.
 
+`dxx --help` describes dxx's own options and source targets, then defers to
+`deno x --help`.
+
 ## Build and platform support
 
 ```sh
@@ -84,3 +87,7 @@ go build -o dxx .
 macOS and Linux are supported. Windows is unsupported.
 
 For the complete behavior and limits, read the [specification](SPEC.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

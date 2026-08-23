@@ -17,19 +17,22 @@ import (
 )
 
 // Run executes dxx with command-line arguments and the supplied environment.
-func Run(ctx context.Context, arguments, environment []string, stderr io.Writer) error {
+func Run(ctx context.Context, arguments, environment []string, output io.Writer) error {
 	parsed, err := parseCommand(arguments, environment)
 	if err != nil {
 		return err
 	}
 	if parsed.delegate {
+		if parsed.showHelp {
+			printDXXHelp(output)
+		}
 		return runDeno(ctx, append([]string{"x"}, arguments...), "", environment)
 	}
 	if parsed.clean {
 		if parsed.reload {
 			return fmt.Errorf("--reload does not apply to dxx clean")
 		}
-		return cleanCache(parsed.cacheDir, parsed.dryRun, stderr)
+		return cleanCache(parsed.cacheDir, parsed.dryRun, output)
 	}
 	target, err := ParseTarget(parsed.specifier)
 	if err != nil {
@@ -69,6 +72,7 @@ type command struct {
 	dryRun      bool
 	cacheDir    string
 	delegate    bool
+	showHelp    bool
 }
 
 func parseCommand(arguments, environment []string) (command, error) {
@@ -81,7 +85,7 @@ func parseCommand(arguments, environment []string) (command, error) {
 		if hasLeadingCacheDirectory(arguments) {
 			return command{}, fmt.Errorf("--cache-dir applies only to source-backed targets and dxx clean")
 		}
-		return command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR"), delegate: true}, nil
+		return command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR"), delegate: true, showHelp: helpRequested(arguments)}, nil
 	}
 
 	result := command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR"), specifier: target.specifier}
@@ -258,12 +262,12 @@ func sourceRoot(ctx context.Context, target Target, parsed command, environment 
 			client := newGitHubClient(token)
 			resolution, resolveErr := client.resolve(ctx, target)
 			if resolveErr != nil {
-				lastErr = resolveErr
+				lastErr = withSelectorHint(target.Selector, resolveErr)
 				var status *githubHTTPError
 				if errors.As(resolveErr, &status) && (status.status == 401 || status.status == 404) {
 					continue
 				}
-				return "", resolveErr
+				return "", lastErr
 			}
 			root, _, installErr := cache.install(resolution.CanonicalSpecifier, resolution, parsed.reload, confirm, func(destination string) error {
 				archiveErr := client.populate(ctx, target, resolution.ResolvedRevision, destination)
@@ -295,7 +299,7 @@ func sourceRoot(ctx context.Context, target Target, parsed command, environment 
 		}
 		resolution, err := resolveGit(ctx, git)
 		if err != nil {
-			return "", err
+			return "", withSelectorHint(git.ref, err)
 		}
 		root, _, err := cache.install(resolution.CanonicalSpecifier, resolution, parsed.reload, confirm, func(destination string) error {
 			return populateGit(ctx, git, resolution.ResolvedRevision, destination)
@@ -595,4 +599,65 @@ func environmentValue(environment []string, key string) string {
 		}
 	}
 	return ""
+}
+
+// helpRequested reports whether a delegated invocation asks for help, so that
+// dxx can describe its own surface before deno x describes the rest.
+func helpRequested(arguments []string) bool {
+	for _, argument := range arguments {
+		if argument == "--" {
+			return false
+		}
+		if argument == "--help" || argument == "-h" || strings.HasPrefix(argument, "--help=") {
+			return true
+		}
+	}
+	return false
+}
+
+// printDXXHelp describes the surface dxx adds to deno x.
+func printDXXHelp(output io.Writer) {
+	fmt.Fprint(output, `dxx runs Deno tools from Git sources, extending deno x.
+
+Source targets:
+  github:<owner>/<repository>[@<ref>]
+  git+https://<host>/<path>.git?ref=<ref>
+  git+ssh://<user>@<host>/<path>.git?ref=<ref>
+
+dxx options:
+  --cache-dir <path>  source-cache directory; applies to source targets and clean
+  -y, --yes           skip the source-target confirmation prompt
+  clean [--dry-run]   remove the dxx source cache
+
+For a source target, every Deno option that takes a value must use its attached
+form, such as --allow-net=example.com. Everything after the source target is
+passed to the executed tool.
+
+deno x options follow.
+
+`)
+}
+
+// looksLikeVersionRange reports whether a selector is spelled as a
+// semantic-version range rather than as a Git ref.
+func looksLikeVersionRange(selector string) bool {
+	if selector == "" {
+		return false
+	}
+	switch selector[0] {
+	case '^', '~', '>', '<', '=', '*':
+		return true
+	}
+	return strings.Contains(selector, "||")
+}
+
+// withSelectorHint explains a failed resolution whose selector reads as a
+// semantic-version range. Git ref names cannot contain ^, ~, or *, and the hint
+// is attached only after resolution has already failed, so it cannot displace a
+// real ref that would have resolved.
+func withSelectorHint(selector string, err error) error {
+	if err == nil || !looksLikeVersionRange(selector) {
+		return err
+	}
+	return fmt.Errorf("%w; semantic-version ranges are unsupported, use a Git ref or full commit identifier", err)
 }
