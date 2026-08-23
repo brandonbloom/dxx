@@ -20,7 +20,7 @@ func validateSourceTree(root string) error {
 			return fmt.Errorf("source checkout has more than %d entries", maxArchiveEntries)
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("source checkout contains symlink %q", path)
+			return nil
 		}
 		if entry.IsDir() {
 			return nil

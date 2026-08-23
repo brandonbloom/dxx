@@ -34,6 +34,25 @@ func TestExtractGitHubArchiveRejectsTraversal(t *testing.T) {
 	}
 }
 
+func TestExtractGitHubArchivePreservesSymlink(t *testing.T) {
+	archive := makeArchive(t, []tar.Header{
+		{Name: "repo-sha/", Typeflag: tar.TypeDir},
+		{Name: "repo-sha/cli.ts", Typeflag: tar.TypeReg, Size: 18, Mode: 0o755},
+		{Name: "repo-sha/tool.ts", Typeflag: tar.TypeSymlink, Linkname: "cli.ts"},
+	}, [][]byte{nil, []byte("console.log('ok')\n"), nil})
+	destination := t.TempDir()
+	if err := extractGitHubArchive(bytes.NewReader(archive), destination); err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.Readlink(filepath.Join(destination, "tool.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target != "cli.ts" {
+		t.Fatalf("symlink target = %q", target)
+	}
+}
+
 func makeArchive(t *testing.T, headers []tar.Header, contents [][]byte) []byte {
 	t.Helper()
 	var buffer bytes.Buffer

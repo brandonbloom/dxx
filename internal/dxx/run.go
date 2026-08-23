@@ -23,10 +23,7 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 		return err
 	}
 	if parsed.delegate {
-		if parsed.showHelp {
-			printDXXHelp(stderr)
-		}
-		return runDeno(ctx, append([]string{"x"}, parsed.delegateArguments...), "", environment)
+		return runDeno(ctx, append([]string{"x"}, arguments...), "", environment)
 	}
 	if parsed.clean {
 		if parsed.reload {
@@ -62,152 +59,156 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 }
 
 type command struct {
-	specifier         string
-	binary            string
-	denoOptions       []string
-	arguments         []string
-	delegateArguments []string
-	reload            bool
-	yes               bool
-	clean             bool
-	dryRun            bool
-	cacheDir          string
-	delegate          bool
-	showHelp          bool
+	specifier   string
+	binary      string
+	denoOptions []string
+	arguments   []string
+	reload      bool
+	yes         bool
+	clean       bool
+	dryRun      bool
+	cacheDir    string
+	delegate    bool
 }
 
 func parseCommand(arguments, environment []string) (command, error) {
-	result := command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR")}
-	index := 0
-	for index < len(arguments) {
-		argument := arguments[index]
-		if isSourceSpecifier(argument) {
-			result.specifier = argument
-			index++
-			break
+	if result, found, err := parseCleanCommand(arguments, environment); found || err != nil {
+		return result, err
+	}
+
+	target, found := sourceTarget(arguments)
+	if !found {
+		if hasLeadingCacheDirectory(arguments) {
+			return command{}, fmt.Errorf("--cache-dir applies only to source-backed targets and dxx clean")
 		}
-		switch argument {
-		case "clean":
-			result.clean = true
-			index++
-			for ; index < len(arguments); index++ {
-				if arguments[index] != "--dry-run" {
-					return command{}, fmt.Errorf("dxx clean accepts only --dry-run")
-				}
-				result.dryRun = true
-			}
-			return result, nil
+		return command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR"), delegate: true}, nil
+	}
+
+	result := command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR"), specifier: target.specifier}
+	options := arguments[:target.index]
+	if target.packageOption {
+		if target.separatePackageOption {
+			options = arguments[:target.index-1]
+		}
+		if target.index+1 == len(arguments) || strings.HasPrefix(arguments[target.index+1], "-") {
+			return command{}, fmt.Errorf("--package requires a source module specifier and export name")
+		}
+		result.binary = arguments[target.index+1]
+		result.arguments = append(result.arguments, arguments[target.index+2:]...)
+	} else {
+		result.arguments = append(result.arguments, arguments[target.index+1:]...)
+	}
+
+	for index := 0; index < len(options); index++ {
+		option := options[index]
+		switch option {
 		case "--cache-dir":
-			if index+1 == len(arguments) {
+			if index+1 == len(options) {
 				return command{}, fmt.Errorf("--cache-dir requires a path")
 			}
-			result.cacheDir = arguments[index+1]
-			index += 2
+			result.cacheDir = options[index+1]
+			index++
 		case "--yes", "-y":
 			result.yes = true
-			result.delegateArguments = append(result.delegateArguments, argument)
-			index++
-		case "--reload", "-r":
-			result.reload = true
-			result.denoOptions = append(result.denoOptions, argument)
-			result.delegateArguments = append(result.delegateArguments, argument)
-			index++
-		case "--help", "-h", "--":
-			result.showHelp = argument != "--"
-			result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
-			result.delegate = true
-			return result, nil
-		case "--package", "-p":
-			if index+1 == len(arguments) || !isSourceSpecifier(arguments[index+1]) {
-				result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
-				result.delegate = true
-				return result, nil
-			}
-			if index+2 == len(arguments) || strings.HasPrefix(arguments[index+2], "-") {
-				return command{}, fmt.Errorf("--package requires a source module specifier and export name")
-			}
-			result.specifier = arguments[index+1]
-			result.binary = arguments[index+2]
-			index += 3
-			break
 		default:
-			if strings.HasPrefix(argument, "--cache-dir=") {
-				result.cacheDir = strings.TrimPrefix(argument, "--cache-dir=")
+			if strings.HasPrefix(option, "--cache-dir=") {
+				result.cacheDir = strings.TrimPrefix(option, "--cache-dir=")
 				if result.cacheDir == "" {
 					return command{}, fmt.Errorf("--cache-dir requires a path")
 				}
-				index++
-			} else if strings.HasPrefix(argument, "--package=") {
-				result.specifier = strings.TrimPrefix(argument, "--package=")
-				if !isSourceSpecifier(result.specifier) {
-					result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
-					result.delegate = true
-					return result, nil
-				}
-				if result.specifier == "" || index+1 == len(arguments) || strings.HasPrefix(arguments[index+1], "-") {
-					return command{}, fmt.Errorf("--package requires a source module specifier and export name")
-				}
-				result.binary = arguments[index+1]
-				index += 2
-			} else if strings.HasPrefix(argument, "--reload=") || strings.HasPrefix(argument, "-r=") {
-				result.reload = true
-				result.denoOptions = append(result.denoOptions, argument)
-				result.delegateArguments = append(result.delegateArguments, argument)
-				index++
-			} else if strings.HasPrefix(argument, "-") {
-				width, err := denoOptionWidth(arguments, index)
-				if err != nil {
-					return command{}, err
-				}
-				result.denoOptions = append(result.denoOptions, arguments[index:index+width]...)
-				result.delegateArguments = append(result.delegateArguments, arguments[index:index+width]...)
-				index += width
+			} else if !strings.HasPrefix(option, "-") {
+				return command{}, fmt.Errorf("source-backed targets require Deno option values in --option=value form")
 			} else {
-				result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
-				result.delegate = true
-				return result, nil
+				result.denoOptions = append(result.denoOptions, option)
+				if option == "--reload" || option == "-r" || strings.HasPrefix(option, "--reload=") || strings.HasPrefix(option, "-r=") {
+					result.reload = true
+				}
 			}
 		}
-		if result.specifier != "" {
+	}
+	return result, nil
+}
+
+type sourceCommandTarget struct {
+	specifier             string
+	index                 int
+	packageOption         bool
+	separatePackageOption bool
+}
+
+func sourceTarget(arguments []string) (sourceCommandTarget, bool) {
+	for index, argument := range arguments {
+		if argument == "--" {
 			break
 		}
+		if isSourceSpecifier(argument) {
+			separatePackageOption := index > 0 && (arguments[index-1] == "--package" || arguments[index-1] == "-p")
+			return sourceCommandTarget{specifier: argument, index: index, packageOption: separatePackageOption, separatePackageOption: separatePackageOption}, true
+		}
+		if strings.HasPrefix(argument, "--package=") {
+			specifier := strings.TrimPrefix(argument, "--package=")
+			if isSourceSpecifier(specifier) {
+				return sourceCommandTarget{specifier: specifier, index: index, packageOption: true}, true
+			}
+		}
 	}
-	if result.specifier == "" {
-		result.delegateArguments = append(result.delegateArguments, arguments[index:]...)
-		result.delegate = true
-		return result, nil
+	return sourceCommandTarget{}, false
+}
+
+func parseCleanCommand(arguments, environment []string) (command, bool, error) {
+	result := command{cacheDir: environmentValue(environment, "DXX_CACHE_DIR")}
+	sawYes := false
+	index := 0
+	for index < len(arguments) {
+		switch argument := arguments[index]; {
+		case argument == "--cache-dir":
+			if index+1 == len(arguments) {
+				return command{}, true, fmt.Errorf("--cache-dir requires a path")
+			}
+			result.cacheDir = arguments[index+1]
+			index += 2
+		case strings.HasPrefix(argument, "--cache-dir="):
+			result.cacheDir = strings.TrimPrefix(argument, "--cache-dir=")
+			if result.cacheDir == "" {
+				return command{}, true, fmt.Errorf("--cache-dir requires a path")
+			}
+			index++
+		case argument == "--yes" || argument == "-y":
+			sawYes = true
+			index++
+		case argument == "clean":
+			if sawYes {
+				return command{}, true, fmt.Errorf("dxx clean accepts only --cache-dir and --dry-run")
+			}
+			result.clean = true
+			for index++; index < len(arguments); index++ {
+				if arguments[index] != "--dry-run" {
+					return command{}, true, fmt.Errorf("dxx clean accepts only --dry-run")
+				}
+				result.dryRun = true
+			}
+			return result, true, nil
+		default:
+			return command{}, false, nil
+		}
 	}
-	result.arguments = append(result.arguments, arguments[index:]...)
-	return result, nil
+	return command{}, false, nil
+}
+
+func hasLeadingCacheDirectory(arguments []string) bool {
+	for _, argument := range arguments {
+		if argument == "--" || !strings.HasPrefix(argument, "-") {
+			return false
+		}
+		if argument == "--cache-dir" || strings.HasPrefix(argument, "--cache-dir=") {
+			return true
+		}
+	}
+	return false
 }
 
 func isSourceSpecifier(specifier string) bool {
 	return strings.HasPrefix(specifier, "github:") || strings.HasPrefix(specifier, "git+https://") || strings.HasPrefix(specifier, "git+ssh://")
-}
-
-func printDXXHelp(output io.Writer) {
-	fmt.Fprintln(output, "dxx additions:\n  github:<owner>/<repository>[@<ref>] and git+https/git+ssh source targets\n  --cache-dir <path> and dxx clean [--dry-run]\n  -y, --yes to skip first-run confirmation for source targets")
-}
-
-func denoOptionWidth(arguments []string, index int) (int, error) {
-	argument := arguments[index]
-	if strings.Contains(argument, "=") {
-		return 1, nil
-	}
-	switch argument {
-	case "--cert", "--conditions", "-c", "--config", "--location", "--minimum-dependency-age", "--preload", "--require", "--seed", "--import-map":
-		if index+1 == len(arguments) {
-			return 0, fmt.Errorf("%s requires a value", argument)
-		}
-		return 2, nil
-	case "--allow-scripts", "--env-file", "--ignore-scripts", "--install-alias", "--v8-flags", "--check", "--frozen", "--lock", "--node-modules-dir", "--vendor", "--inspect", "--inspect-brk", "--inspect-wait", "-P", "--permission-set":
-		return 1, nil
-	default:
-		if strings.HasPrefix(argument, "--allow-") || strings.HasPrefix(argument, "--deny-") || strings.HasPrefix(argument, "--ignore-") {
-			return 1, nil
-		}
-		return 1, nil
-	}
 }
 
 func validateSourceDenoOptions(options []string) error {
@@ -360,9 +361,6 @@ func selectEntrypoint(sourceRoot, binary string) (string, string, error) {
 		return "", "", err
 	}
 	fullPath := filepath.Join(sourceRoot, filepath.FromSlash(entry))
-	if err := ensureWithin(sourceRoot, fullPath); err != nil {
-		return "", "", err
-	}
 	info, err := os.Stat(fullPath)
 	if err != nil {
 		return "", "", fmt.Errorf("stat entrypoint %q: %w", fullPath, err)

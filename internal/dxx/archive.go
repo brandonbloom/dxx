@@ -70,20 +70,24 @@ func extractGitHubArchive(reader io.Reader, destination string) error {
 			}
 			continue
 		}
-		if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
-			return fmt.Errorf("source archive entry %q is a link", header.Name)
+		if header.Typeflag == tar.TypeLink {
+			return fmt.Errorf("source archive entry %q is a hard link", header.Name)
 		}
-		if header.Typeflag != tar.TypeDir && header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+		if header.Typeflag != tar.TypeDir && header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA && header.Typeflag != tar.TypeSymlink {
 			return fmt.Errorf("source archive entry %q has unsupported type", header.Name)
 		}
 		output := filepath.Join(destination, filepath.FromSlash(remainder))
-		if err := ensureWithin(destination, output); err != nil {
-			return err
-		}
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(output, 0o755); err != nil {
 				return fmt.Errorf("create source directory: %w", err)
+			}
+		case tar.TypeSymlink:
+			if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+				return fmt.Errorf("create source parent directory: %w", err)
+			}
+			if err := os.Symlink(header.Linkname, output); err != nil {
+				return fmt.Errorf("create source symlink: %w", err)
 			}
 		default:
 			if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
@@ -125,12 +129,4 @@ func archiveName(name string) (string, error) {
 		return "", fmt.Errorf("unsafe source archive entry %q", name)
 	}
 	return clean, nil
-}
-
-func ensureWithin(root, target string) error {
-	relative, err := filepath.Rel(root, target)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("source archive entry escapes source root")
-	}
-	return nil
 }

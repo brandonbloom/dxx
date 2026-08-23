@@ -40,12 +40,6 @@ func parseGitTarget(specifier string) (gitTarget, error) {
 	if ref == "" && query.Has("ref") {
 		return gitTarget{}, fmt.Errorf("Git module specifier has an empty ref")
 	}
-	if unsupportedSemverSelector(ref) {
-		return gitTarget{}, fmt.Errorf("semantic-version selectors are unsupported; use a Git ref or full commit identifier")
-	}
-	if shortCommitPattern.MatchString(ref) {
-		return gitTarget{}, fmt.Errorf("short commit identifiers are unsupported; use a full commit identifier")
-	}
 	parsed.RawQuery = ""
 	return gitTarget{remote: parsed.String(), canonical: "git+" + parsed.String(), ref: ref}, nil
 }

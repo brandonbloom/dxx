@@ -36,6 +36,19 @@ func TestParsePackageCommand(t *testing.T) {
 	}
 }
 
+func TestParseInlinePackageCommand(t *testing.T) {
+	command, err := parseCommand([]string{"--reload", "--package=github:acme/tool", "cli", "--help"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command.specifier != "github:acme/tool" || command.binary != "cli" || !command.reload {
+		t.Fatalf("command = %#v", command)
+	}
+	if len(command.denoOptions) != 1 || command.denoOptions[0] != "--reload" || len(command.arguments) != 1 || command.arguments[0] != "--help" {
+		t.Fatalf("command = %#v", command)
+	}
+}
+
 func TestParseCommandPreservesScriptArguments(t *testing.T) {
 	command, err := parseCommand([]string{"github:acme/tool", "--entry", "cli.ts", "--", "--help"}, nil)
 	if err != nil {
@@ -74,33 +87,32 @@ func TestParseCommandDelegatesNonSourceTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !command.delegate || len(command.delegateArguments) != 3 {
+	if !command.delegate {
 		t.Fatalf("command = %#v", command)
 	}
 }
 
-func TestDenoOptionWidth(t *testing.T) {
-	width, err := denoOptionWidth([]string{"--config", "deno.json", "github:acme/tool"}, 0)
-	if err != nil || width != 2 {
-		t.Fatalf("denoOptionWidth = %d, %v", width, err)
-	}
-	width, err = denoOptionWidth([]string{"--allow-net", "github:acme/tool"}, 0)
-	if err != nil || width != 1 {
-		t.Fatalf("denoOptionWidth = %d, %v", width, err)
-	}
-	width, err = denoOptionWidth([]string{"--allow-net", "example.com", "github:acme/tool"}, 0)
-	if err != nil || width != 1 {
-		t.Fatalf("denoOptionWidth = %d, %v", width, err)
+func TestParseCommandRejectsCacheDirectoryForDelegation(t *testing.T) {
+	_, err := parseCommand([]string{"--cache-dir", "/cache", "npm:cowsay", "hello"}, nil)
+	if err == nil || err.Error() != "--cache-dir applies only to source-backed targets and dxx clean" {
+		t.Fatalf("parseCommand error = %v", err)
 	}
 }
 
-func TestParseCommandStripsCacheDirectoryForDelegation(t *testing.T) {
-	command, err := parseCommand([]string{"--cache-dir", "/cache", "npm:cowsay", "hello"}, nil)
+func TestParseCommandPreservesCacheDirectoryAfterNativeTarget(t *testing.T) {
+	command, err := parseCommand([]string{"npm:cowsay", "--cache-dir", "/cache"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !command.delegate || len(command.delegateArguments) != 2 || command.delegateArguments[0] != "npm:cowsay" {
+	if !command.delegate {
 		t.Fatalf("command = %#v", command)
+	}
+}
+
+func TestParseCommandRequiresAttachedOptionValues(t *testing.T) {
+	_, err := parseCommand([]string{"--allow-net", "example.com", "github:acme/tool"}, nil)
+	if err == nil || err.Error() != "source-backed targets require Deno option values in --option=value form" {
+		t.Fatalf("parseCommand error = %v", err)
 	}
 }
 
@@ -114,6 +126,13 @@ func TestParseCommandDoesNotStealSourceTarget(t *testing.T) {
 	}
 	if err := validateSourceDenoOptions(command.denoOptions); err == nil {
 		t.Fatal("validateSourceDenoOptions accepted --frozen")
+	}
+}
+
+func TestParseCleanRejectsYes(t *testing.T) {
+	_, err := parseCommand([]string{"--yes", "clean"}, nil)
+	if err == nil || err.Error() != "dxx clean accepts only --cache-dir and --dry-run" {
+		t.Fatalf("parseCommand error = %v", err)
 	}
 }
 

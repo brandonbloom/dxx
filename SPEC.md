@@ -27,7 +27,8 @@ executed program, including option-looking arguments and `--`; `dxx` does not
 give `--` separator semantics.
 
 Any target that is not source-backed is delegated to `deno x` unchanged, except
-for the dxx-specific `clean` command and `--cache-dir` option. This
+for the dxx-specific `clean` command and a leading `--cache-dir`, which is
+rejected because it applies only to source-backed targets. This
 includes bare npm package names, `npm:`, `jsr:`, URLs, and Deno's diagnostics
 for local paths and unsupported schemes.
 
@@ -37,16 +38,17 @@ The binary name `cli` selects the `"./cli"` Deno export. Without `--package`,
 `package/binary` shorthand because `/` already identifies repository paths.
 
 `--yes` (or `-y`) skips the source-backed confirmation prompt. `--cache-dir`
-selects the source-cache directory; `DXX_CACHE_DIR` supplies its default.
+selects the source-cache directory for a source-backed target or `clean`;
+`DXX_CACHE_DIR` supplies its default.
 
 `--reload` (or `-r`, including its attached-value form) retains its Deno
 meaning and is forwarded to Deno. For a source-backed mutable ref it also
 re-resolves the ref and repopulates the resolved source cache entry.
 
-For a source-backed target, an optional-valued Deno option must use its
-attached-value form when a value is needed, such as `--allow-net=example.com`
-or `--reload=jsr:`. This keeps the following source module specifier
-unambiguous.
+For a source-backed target, every Deno option with a value uses its
+attached-value form, such as `--allow-net=example.com` or
+`--location=https://example.com`. This keeps the source module specifier
+unambiguous without reproducing Deno's option parser.
 
 `dxx clean` removes the complete source cache. It is dxx-specific because this
 cache is separate from Deno's dependency cache. `dxx clean --dry-run` reports
@@ -63,10 +65,7 @@ git+ssh://<user>@<host>/<path>.git?ref=<ref>
 ```
 
 An omitted ref uses the remote default branch. A full 40-character commit
-identifier is immutable. Short commit identifiers are unsupported. Other
-selectors are Git refs. Semantic-version ranges such as `^1`, `~1`, and `1.x`
-are unsupported and fail with a diagnostic rather than being interpreted as a
-branch name.
+identifier is immutable. Every other selector is a Git ref.
 
 The GitHub adapter resolves refs through GitHub's commit endpoint. The generic
 Git adapter resolves with `git ls-remote` and rejects ambiguous results. Both
@@ -93,10 +92,9 @@ OS-agnostic file lock. No invocation executes a partial checkout.
 
 ## Source safety and credentials
 
-Source is untrusted until execution. Acquisition enforces bounded archive and
-file sizes and rejects paths that escape the source root, symlinks, and hard
-links. It does not run repository hooks, package lifecycle scripts, Git hooks,
-or `deno task` while acquiring source.
+Acquisition enforces bounded archive and file sizes, rejects malformed archive
+paths and hard links, and preserves symlinks. It does not run repository hooks,
+package lifecycle scripts, Git hooks, or `deno task` while acquiring source.
 
 GitHub retrieval uses `GITHUB_TOKEN`, `GH_TOKEN`, then the authenticated GitHub
 CLI credential. A credential rejected with HTTP 401 or 404 falls through to the
@@ -122,10 +120,10 @@ Deno permission flags are forwarded without widening them. `dxx` does not make
 the source cache read-only: a program granted `--allow-write` may modify its
 cached checkout.
 
-Before acquiring an uncached source target, dxx prompts for confirmation when
-standard input is interactive. A declined prompt does not fetch or cache
-source. It proceeds after `--yes` or when it cannot prompt, matching `deno x`'s
-non-interactive behavior.
+Before acquiring an uncached source target, dxx resolves its ref, then prompts
+for confirmation when standard input is interactive. A declined prompt does
+not download or cache source. It proceeds after `--yes` or when it cannot
+prompt, matching `deno x`'s non-interactive behavior.
 
 The executed Deno process's exit status is propagated unchanged.
 

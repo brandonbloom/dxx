@@ -8,8 +8,6 @@ import (
 )
 
 var commitPattern = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
-var shortCommitPattern = regexp.MustCompile(`^[0-9a-fA-F]{7,39}$`)
-var semverRangePattern = regexp.MustCompile(`^(?:[~^<>=*]|v?[0-9]+\.(?:x|X|\*)$|v?[0-9]+\.[0-9]+\.(?:x|X|\*)$)`)
 
 // Target identifies a source-backed executable module.
 type Target struct {
@@ -41,12 +39,6 @@ func parseGitHubTarget(specifier string) (Target, error) {
 	if hasSelector && selector == "" {
 		return Target{}, fmt.Errorf("GitHub module specifier %q has an empty revision selector", specifier)
 	}
-	if unsupportedSemverSelector(selector) {
-		return Target{}, fmt.Errorf("semantic-version selectors are unsupported; use a Git ref or full commit identifier")
-	}
-	if shortCommitPattern.MatchString(selector) {
-		return Target{}, fmt.Errorf("short commit identifiers are unsupported; use a full commit identifier")
-	}
 	return Target{
 		Kind:       "github",
 		Specifier:  specifier,
@@ -54,10 +46,6 @@ func parseGitHubTarget(specifier string) (Target, error) {
 		Repository: parts[1],
 		Selector:   selector,
 	}, nil
-}
-
-func unsupportedSemverSelector(selector string) bool {
-	return semverRangePattern.MatchString(selector) || strings.Contains(selector, "||")
 }
 
 func validGitHubName(value string) bool {

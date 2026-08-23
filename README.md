@@ -45,6 +45,10 @@ It delegates native Deno targets unchanged: `npm:` and `jsr:` use `deno x`;
 all other Deno targets use `deno x` too. Source specifiers are command targets
 only—they do not become valid Deno import schemes.
 
+For a source-backed target, Deno option values use `=`: for example,
+`--allow-net=example.com`. This keeps source-target parsing small and
+unambiguous.
+
 ## Source-backed behavior
 
 Mutable refs resolve to a commit once and remain pinned locally. Pass
@@ -60,6 +64,8 @@ host-key configuration.
 platform user cache directory. `dxx clean` removes the complete source cache;
 `dxx clean --dry-run` reports the directory. Deno's dependency cache remains
 managed by Deno.
+
+`--cache-dir` applies only to source-backed targets and `dxx clean`.
 
 Source-backed execution supports `nodeModulesDir: "none"`. Repositories with a
 `package.json` must set that value explicitly. Permissions are passed through
