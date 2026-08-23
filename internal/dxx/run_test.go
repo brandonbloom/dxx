@@ -7,15 +7,35 @@ import (
 )
 
 func TestParseCommand(t *testing.T) {
-	command, err := parseCommand([]string{"--reload", "--cache-dir", "/cache", "github:acme/tool", "--entry", "cli.ts", "--allow-net", "--", "--help"}, nil)
+	command, err := parseCommand([]string{"--reload", "--cache-dir", "/cache", "github:acme/tool", "--allow-net", "--", "--help"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !command.reload || command.cacheDir != "/cache" || command.entry != "cli.ts" {
+	if !command.reload || command.cacheDir != "/cache" || command.binary != "" || command.packageMode {
 		t.Fatalf("command = %#v", command)
 	}
 	if len(command.forwarded) != 3 || command.forwarded[2] != "--help" {
 		t.Fatalf("forwarded = %#v", command.forwarded)
+	}
+}
+
+func TestParsePackageCommand(t *testing.T) {
+	command, err := parseCommand([]string{"--reload", "-p", "github:acme/tool", "cli", "--allow-net", "--", "--help"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !command.packageMode || command.specifier != "github:acme/tool" || command.binary != "cli" || !command.reload {
+		t.Fatalf("command = %#v", command)
+	}
+	if len(command.forwarded) != 3 || command.forwarded[0] != "--allow-net" || command.forwarded[2] != "--help" {
+		t.Fatalf("forwarded = %#v", command.forwarded)
+	}
+}
+
+func TestParseCommandRejectsEntry(t *testing.T) {
+	_, err := parseCommand([]string{"github:acme/tool", "--entry", "cli.ts"}, nil)
+	if err == nil {
+		t.Fatal("parseCommand accepted --entry")
 	}
 }
 
@@ -66,10 +86,31 @@ func TestGitHubTokensPrefersEnvironmentAndRemovesDuplicates(t *testing.T) {
 
 func TestConfiguredEntrypointAcceptsJSONC(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "deno.jsonc")
-	if err := os.WriteFile(path, []byte("{\n  // tool entrypoint\n  \"dxx\": { \"entry\": \"./cli.ts\", },\n}\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("{\n  // tool entrypoint\n  \"exports\": \"./cli.ts\",\n}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entry, err := configuredEntrypoint(path)
+	entry, err := configuredEntrypoint(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry != "./cli.ts" {
+		t.Fatalf("entry = %q", entry)
+	}
+}
+
+func TestConfiguredEntrypointUsesNamedExport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deno.json")
+	if err := os.WriteFile(path, []byte(`{"exports":{".":"./mod.ts","./cli":"./cli.ts"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := configuredEntrypoint(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry != "./mod.ts" {
+		t.Fatalf("entry = %q", entry)
+	}
+	entry, err = configuredEntrypoint(path, "cli")
 	if err != nil {
 		t.Fatal(err)
 	}

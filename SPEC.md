@@ -43,6 +43,7 @@ as a command target.
 - Running arbitrary repository tasks by default.
 - Supporting workspaces, source graphs, or package-manager behavior beyond
   what the invoked local Deno configuration already supports.
+- Supporting Windows.
 
 The leaf-node limitation is intentional. An executed source tree may depend on
 ordinary `jsr:`, `npm:`, HTTPS, and relative modules as Deno permits, but it
@@ -68,16 +69,17 @@ does not become a reusable dependency address for another source tree.
 The command shape is:
 
 ```text
-dxx [dxx options] <module-specifier> [--entry <path>] [deno run options] [--] [arguments...]
+dxx [dxx options] <module-specifier> [deno run options] [--] [arguments...]
+dxx [dxx options] --package <source-module-specifier> <export> [deno run options] [--] [arguments...]
 dxx [--cache-dir <path>] clean [--dry-run]
 ```
 
 For example:
 
 ```sh
-dxx github:owner/tool --entry ./cli.ts -- --help
-dxx github:owner/tool@release-2026-08-23 --entry ./cli.ts -- serve --port 8080
-dxx --reload github:owner/tool --entry ./cli.ts
+dxx github:owner/tool -- --help
+dxx --package github:owner/tool@release-2026-08-23 cli -- serve --port 8080
+dxx --reload --package github:owner/tool cli
 ```
 
 For source-backed and script module specifiers, `dxx` options and the exact
@@ -87,19 +89,19 @@ options are forwarded to `deno run`. `--` separates the entrypoint's arguments
 from wrapper and runtime options. For `npm:` and `jsr:` module specifiers,
 `dxx` delegates directly to `deno x` and uses its command grammar.
 
-`--entry` selects the command entrypoint. A root `deno.json` may instead
-declare a default entrypoint:
+Without `--package`, `dxx` runs the root `deno.json` default export:
 
 ```json
 {
-  "dxx": {
-    "entry": "./cli.ts"
-  }
+  "exports": "./cli.ts"
 }
 ```
 
-An explicit `--entry` always wins. The entrypoint must be a normalized relative
-file path below the source root.
+An exports map uses its `"."` value as the default export. `--package` (or
+`-p`) separates a source module specifier from its command name, following
+`deno x` package-and-binary grammar. The command name `cli` selects the
+`"./cli"` export. The selected export must be a normalized relative file path
+below the source root.
 
 ## 6. Module specifiers and source adapters
 
@@ -219,13 +221,16 @@ source root. `dxx clean` removes the entire source cache and accepts `--dry-run`
 to report that action without performing it. It has no selective eviction
 options and must never delete user source directories outside `DXX_CACHE_DIR`.
 
+`dxx` does not make cached source read-only or create a disposable execution
+copy. A program granted Deno's `--allow-write` permission may write to its
+cached source root.
+
 ## 9. Source safety
 
 Adapters and archive extractors must treat source as untrusted until it is
 executed. Before exposing a source root, `dxx` must enforce bounded archive and
 file sizes and reject any archive entry that could escape the source root.
-Hard links are rejected. Symlinks may be supported only when their normalized
-target remains beneath the source root; otherwise they are rejected.
+Hard links and symlinks are rejected.
 
 `dxx` does not execute repository hooks, package lifecycle scripts, Git hooks,
 or `deno task` as part of acquisition. It runs only the selected entrypoint.
@@ -243,11 +248,11 @@ If the root uses `deno.jsonc`, that file is selected instead. `dxx` does not
 rewrite import specifiers: local source plus its local configuration is the
 reason import maps and relative aliases work without a publishing step.
 
-`dxx` must not modify cached source. It should honor a checked-in lockfile in
-frozen mode and use Deno's ordinary dependency cache for fetched dependencies.
-If a configuration requires mutable generated state such as a local
-`node_modules` directory, `dxx` must either place it outside the immutable
-source cache or fail with a clear diagnostic.
+`dxx` itself must not modify cached source. It honors a checked-in lockfile in
+frozen mode and uses Deno's ordinary dependency cache for fetched dependencies.
+Source-backed execution supports only `nodeModulesDir: "none"`. A source root
+with `package.json` must set that value explicitly; other `nodeModulesDir`
+values fail with a clear diagnostic.
 
 Deno permissions remain visible in the command invocation. `dxx` must not add
 `--allow-all` or otherwise widen permissions implicitly.
@@ -274,18 +279,15 @@ The source-cache resolution record makes a past local invocation inspectable,
 but it does not by itself make a script reproducible on another machine.
 
 An exact commit selector is reproducible as long as the source adapter can
-retrieve that commit. A project `dxx` lockfile may record canonical module
-specifiers and resolved revisions for mutable selectors. Such a lockfile must
-be opt-in, human-readable, and distinct from Deno's dependency lockfile.
+retrieve that commit. `dxx` provides no project-level lockfile for mutable
+selectors.
 
-## 13. Extensions
+## 13. Excluded capabilities
+
+The following capabilities are outside this specification:
 
 - SemVer version adapters and a project-level `dxx` lockfile.
-- Entrypoint declarations and multiple named commands.
-- Generic Git acquisition and SSH credential integration.
+- A `dxx`-specific command registry beyond Deno exports.
 - Local linking between independently resolved source roots.
-- Optional source rewriting for diagnostics or publish-view compatibility.
-- Additional non-Git source adapters.
-
-None of these extensions may change the meaning of an existing immutable
-module-specifier resolution.
+- Source rewriting for diagnostics or publish-view compatibility.
+- Additional source adapters.

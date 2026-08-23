@@ -33,13 +33,13 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 	}
 	switch target.Kind {
 	case "package":
-		if parsed.entry != "" || parsed.reload {
-			return fmt.Errorf("--entry and --reload apply only to source-backed module specifiers")
+		if parsed.packageMode || parsed.reload {
+			return fmt.Errorf("--package and --reload apply only to source-backed module specifiers")
 		}
 		return runDeno(ctx, denoXArguments(target.Specifier, parsed.forwarded), "", environment)
 	case "script":
-		if parsed.entry != "" || parsed.reload {
-			return fmt.Errorf("--entry and --reload apply only to source-backed module specifiers")
+		if parsed.packageMode || parsed.reload {
+			return fmt.Errorf("--package and --reload apply only to source-backed module specifiers")
 		}
 		return runDeno(ctx, denoRunArguments(target.Specifier, parsed.forwarded, nil), "", environment)
 	case "github", "git":
@@ -47,7 +47,7 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 		if err != nil {
 			return err
 		}
-		entry, configPath, err := selectEntrypoint(root, parsed.entry)
+		entry, configPath, err := selectEntrypoint(root, parsed.binary)
 		if err != nil {
 			return err
 		}
@@ -67,13 +67,14 @@ func Run(ctx context.Context, arguments, environment []string, stderr io.Writer)
 }
 
 type command struct {
-	specifier string
-	entry     string
-	reload    bool
-	clean     bool
-	dryRun    bool
-	cacheDir  string
-	forwarded []string
+	specifier   string
+	binary      string
+	packageMode bool
+	reload      bool
+	clean       bool
+	dryRun      bool
+	cacheDir    string
+	forwarded   []string
 }
 
 func parseCommand(arguments, environment []string) (command, error) {
@@ -82,10 +83,19 @@ func parseCommand(arguments, environment []string) (command, error) {
 	for index < len(arguments) {
 		switch arguments[index] {
 		case "--help", "-h":
-			return command{}, fmt.Errorf("usage: dxx [--cache-dir <path>] [--reload] <module-specifier> [--entry <path>] [deno options] [--] [arguments]")
+			return command{}, fmt.Errorf("usage: dxx [--cache-dir <path>] [--reload] <module-specifier> [deno options] [--] [arguments]\n       dxx [--cache-dir <path>] [--reload] --package <source-module-specifier> <export> [deno options] [--] [arguments]")
 		case "--reload":
 			result.reload = true
 			index++
+		case "--package", "-p":
+			if index+2 >= len(arguments) || strings.HasPrefix(arguments[index+2], "-") {
+				return command{}, fmt.Errorf("--package requires a source module specifier and export name")
+			}
+			result.specifier = arguments[index+1]
+			result.binary = arguments[index+2]
+			result.packageMode = true
+			index += 3
+			goto targetFound
 		case "--cache-dir":
 			if index+1 == len(arguments) {
 				return command{}, fmt.Errorf("--cache-dir requires a path")
@@ -99,6 +109,15 @@ func parseCommand(arguments, environment []string) (command, error) {
 					return command{}, fmt.Errorf("--cache-dir requires a path")
 				}
 				index++
+			} else if strings.HasPrefix(arguments[index], "--package=") {
+				result.specifier = strings.TrimPrefix(arguments[index], "--package=")
+				if result.specifier == "" || index+1 == len(arguments) || strings.HasPrefix(arguments[index+1], "-") {
+					return command{}, fmt.Errorf("--package requires a source module specifier and export name")
+				}
+				result.binary = arguments[index+1]
+				result.packageMode = true
+				index += 2
+				goto targetFound
 			} else if strings.HasPrefix(arguments[index], "-") {
 				return command{}, fmt.Errorf("dxx options must precede the module specifier")
 			} else {
@@ -128,21 +147,8 @@ targetFound:
 			result.forwarded = append(result.forwarded, arguments[index:]...)
 			break
 		}
-		if argument == "--entry" {
-			if index+1 == len(arguments) {
-				return command{}, fmt.Errorf("--entry requires a path")
-			}
-			result.entry = arguments[index+1]
-			index += 2
-			continue
-		}
-		if strings.HasPrefix(argument, "--entry=") {
-			result.entry = strings.TrimPrefix(argument, "--entry=")
-			if result.entry == "" {
-				return command{}, fmt.Errorf("--entry requires a path")
-			}
-			index++
-			continue
+		if argument == "--entry" || strings.HasPrefix(argument, "--entry=") {
+			return command{}, fmt.Errorf("--entry is unsupported; use --package <source-module-specifier> <export>")
 		}
 		result.forwarded = append(result.forwarded, argument)
 		index++
@@ -240,7 +246,7 @@ func (c *cache) lookup(canonical, requested, adapter string) (Resolution, bool) 
 	return result, found
 }
 
-func selectEntrypoint(sourceRoot, requested string) (string, string, error) {
+func selectEntrypoint(sourceRoot, binary string) (string, string, error) {
 	configPath := ""
 	for _, name := range []string{"deno.json", "deno.jsonc"} {
 		candidate := filepath.Join(sourceRoot, name)
@@ -251,16 +257,19 @@ func selectEntrypoint(sourceRoot, requested string) (string, string, error) {
 			return "", "", fmt.Errorf("inspect Deno configuration: %w", err)
 		}
 	}
-	entry := requested
-	if entry == "" && configPath != "" {
-		configured, err := configuredEntrypoint(configPath)
+	entry := ""
+	if configPath != "" {
+		configured, err := configuredEntrypoint(configPath, binary)
 		if err != nil {
 			return "", "", err
 		}
 		entry = configured
 	}
 	if entry == "" {
-		return "", "", fmt.Errorf("source-backed module specifier requires --entry or dxx.entry in deno.json")
+		if binary == "" {
+			return "", "", fmt.Errorf("source-backed module specifier requires a default deno.json export")
+		}
+		return "", "", fmt.Errorf("source-backed module specifier has no export %q", exportKey(binary))
 	}
 	entry, err := validEntrypoint(entry)
 	if err != nil {
@@ -281,19 +290,47 @@ func selectEntrypoint(sourceRoot, requested string) (string, string, error) {
 }
 
 type denoConfiguration struct {
-	DXX struct {
-		Entry string `json:"entry"`
-	} `json:"dxx"`
+	Exports        json.RawMessage `json:"exports"`
 	Lock           json.RawMessage `json:"lock"`
 	NodeModulesDir *string         `json:"nodeModulesDir"`
 }
 
-func configuredEntrypoint(configPath string) (string, error) {
+func configuredEntrypoint(configPath, binary string) (string, error) {
 	configuration, err := readDenoConfiguration(configPath)
 	if err != nil {
 		return "", err
 	}
-	return configuration.DXX.Entry, nil
+	key := exportKey(binary)
+	exports := bytes.TrimSpace(configuration.Exports)
+	if len(exports) == 0 || bytes.Equal(exports, []byte("null")) {
+		return "", nil
+	}
+	var entry string
+	if json.Unmarshal(exports, &entry) == nil {
+		if binary != "" {
+			return "", nil
+		}
+		return entry, nil
+	}
+	var entries map[string]json.RawMessage
+	if err := json.Unmarshal(exports, &entries); err != nil {
+		return "", fmt.Errorf("parse Deno exports: expected a path or exports map: %w", err)
+	}
+	defaultEntry, found := entries[key]
+	if !found {
+		return "", nil
+	}
+	if err := json.Unmarshal(defaultEntry, &entry); err != nil {
+		return "", fmt.Errorf("parse Deno default export: expected a path: %w", err)
+	}
+	return entry, nil
+}
+
+func exportKey(binary string) string {
+	if binary == "" {
+		return "."
+	}
+	return "./" + binary
 }
 
 func readDenoConfiguration(configPath string) (denoConfiguration, error) {

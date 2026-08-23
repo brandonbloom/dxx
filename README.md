@@ -10,24 +10,28 @@ in a private local cache, and run with its checked-in Deno configuration.
 go build -o dxx .
 ```
 
+## Platform support
+
+`dxx` supports macOS and Linux. Windows is unsupported.
+
 ## Run a source-backed tool
 
 ```sh
-dxx github:owner/repository --entry ./cli.ts -- --help
-dxx --reload github:owner/repository@main --entry ./cli.ts -- serve
-dxx git+ssh://git@example.com/group/tool.git?ref=main --entry ./cli.ts
+dxx github:owner/repository -- --help
+dxx --reload --package github:owner/repository@main cli -- serve
+dxx --package git+ssh://git@example.com/group/tool.git?ref=main cli -- --help
 ```
 
-An omitted `--entry` uses `dxx.entry` from the source root's `deno.json` or
-`deno.jsonc`.
+Without `--package`, `dxx` uses the default export from the source root's
+`deno.json` or `deno.jsonc`.
 
 ```json
 {
-  "dxx": {
-    "entry": "./cli.ts"
-  }
+  "exports": "./cli.ts"
 }
 ```
+
+`dxx --package github:owner/repository cli` selects the `"./cli"` export.
 
 GitHub retrieval reads `GITHUB_TOKEN`, `GH_TOKEN`, or the authenticated GitHub
 CLI credential. It tries distinct credentials in that order after an HTTP 401.
@@ -42,6 +46,13 @@ again; immutable commit directories are never overwritten.
 `dxx clean` removes the entire `dxx` source cache. `dxx clean --dry-run`
 reports the cache directory without deleting it. There is no selective cache
 eviction; Deno's dependency cache remains managed by Deno.
+
+`dxx` does not make cached source read-only or copy it before execution. A tool
+given Deno's `--allow-write` permission can modify its cached source root.
+
+Source-backed execution accepts only `nodeModulesDir: "none"`; repositories
+with a `package.json` must set it explicitly. This policy has configuration
+test coverage but no end-to-end node-module smoke test.
 
 ## Delegate native Deno targets
 
